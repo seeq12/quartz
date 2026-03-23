@@ -19,10 +19,13 @@
 
 package org.quartz.core;
 
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 import org.quartz.management.ManagementRESTServiceConfiguration;
+import org.quartz.spi.ClockAware;
 import org.quartz.spi.JobStore;
 import org.quartz.spi.SchedulerPlugin;
 import org.quartz.spi.ThreadExecutor;
@@ -89,6 +92,8 @@ public class QuartzSchedulerResources {
     private ManagementRESTServiceConfiguration managementRESTServiceConfiguration;
 
     private ThreadExecutor threadExecutor;
+
+    private Clock clock = Clock.systemDefaultZone();
 
     private long batchTimeWindow = 0;
 
@@ -367,6 +372,16 @@ public class QuartzSchedulerResources {
         }
 
         this.jobStore = jobStore;
+        propagateClock(jobStore);
+    }
+
+    public Clock getClock() {
+        return clock;
+    }
+
+    public void setClock(Clock clock) {
+        this.clock = Objects.requireNonNull(clock, "clock cannot be null");
+        propagateClock(jobStore);
     }
 
     /**
@@ -581,6 +596,12 @@ public class QuartzSchedulerResources {
 
     public void setManagementRESTServiceConfiguration(ManagementRESTServiceConfiguration managementRESTServiceConfiguration) {
         this.managementRESTServiceConfiguration = managementRESTServiceConfiguration;
+    }
+
+    private void propagateClock(Object component) {
+        if (component instanceof ClockAware) {
+            ((ClockAware) component).setClock(clock);
+        }
     }
 
 }

@@ -19,6 +19,7 @@
 package org.quartz.impl.jdbcjobstore;
 
 import java.io.IOException;
+import java.time.Clock;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
@@ -31,6 +32,7 @@ import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import org.quartz.Calendar;
@@ -53,6 +55,7 @@ import org.quartz.impl.matchers.GroupMatcher;
 import org.quartz.impl.matchers.StringMatcher;
 import org.quartz.impl.matchers.StringMatcher.StringOperatorName;
 import org.quartz.impl.triggers.SimpleTriggerImpl;
+import org.quartz.spi.ClockAware;
 import org.quartz.spi.ClassLoadHelper;
 import org.quartz.spi.JobStore;
 import org.quartz.spi.OperableTrigger;
@@ -73,7 +76,7 @@ import org.slf4j.LoggerFactory;
  * @author <a href="mailto:jeff@binaryfeed.org">Jeffrey Wescott</a>
  * @author James House
  */
-public abstract class JobStoreSupport implements JobStore, Constants {
+public abstract class JobStoreSupport implements JobStore, Constants, ClockAware {
 
     /*
      * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -159,6 +162,8 @@ public abstract class JobStoreSupport implements JobStore, Constants {
     private final Logger log = LoggerFactory.getLogger(getClass());
     
     private ThreadExecutor threadExecutor = new DefaultThreadExecutor();
+
+    private Clock clock = Clock.systemDefaultZone();
     
     private volatile boolean schedulerRunning = false;
     private volatile boolean shutdown = false;
@@ -179,6 +184,28 @@ public abstract class JobStoreSupport implements JobStore, Constants {
      */
     public void setDataSource(String dsName) {
         this.dsName = dsName;
+    }
+
+    @Override
+    public void setClock(Clock clock) {
+        this.clock = Objects.requireNonNull(clock, "clock cannot be null");
+        if (delegate instanceof ClockAware) {
+            ((ClockAware) delegate).setClock(this.clock);
+        }
+    }
+
+    protected long currentTimeMillis() {
+        return clock.millis();
+    }
+
+    protected Date currentDate() {
+        return new Date(currentTimeMillis());
+    }
+
+    protected void applyClockToTrigger(OperableTrigger trigger) {
+        if (trigger instanceof ClockAware) {
+            ((ClockAware) trigger).setClock(clock);
+        }
     }
 
     /**
@@ -688,6 +715,7 @@ public abstract class JobStoreSupport implements JobStore, Constants {
      * @see org.quartz.spi.JobStore#schedulerStarted()
      */
     public void schedulerStarted() throws SchedulerException {
+        lastCheckin = currentTimeMillis();
 
         if (isClustered()) {
             clusterManagementThread = new ClusterManager();
@@ -875,6 +903,7 @@ public abstract class JobStoreSupport implements JobStore, Constants {
                     .info("Recovering {} jobs that were in-progress at the time of the last shut-down.", recoveringJobTriggers.size());
 
             for (OperableTrigger recoveringJobTrigger: recoveringJobTriggers) {
+                applyClockToTrigger(recoveringJobTrigger);
                 if (jobExists(conn, recoveringJobTrigger.getJobKey())) {
                     recoveringJobTrigger.computeFirstFireTime(null);
                     storeTrigger(conn, recoveringJobTrigger, null, false,
@@ -902,7 +931,7 @@ public abstract class JobStoreSupport implements JobStore, Constants {
     }
 
     protected long getMisfireTime() {
-        long misfireTime = System.currentTimeMillis();
+        long misfireTime = currentTimeMillis();
         if (getMisfireThreshold() > 0) {
             misfireTime -= getMisfireThreshold();
         }
@@ -1003,7 +1032,7 @@ public abstract class JobStoreSupport implements JobStore, Constants {
 
             OperableTrigger trig = retrieveTrigger(conn, triggerKey);
 
-            long misfireTime = System.currentTimeMillis();
+            long misfireTime = currentTimeMillis();
             if (getMisfireThreshold() > 0) {
                 misfireTime -= getMisfireThreshold();
             }
@@ -1023,6 +1052,7 @@ public abstract class JobStoreSupport implements JobStore, Constants {
     }
 
     private void doUpdateOfMisfiredTrigger(Connection conn, OperableTrigger trig, boolean forceState, String newStateIfNotComplete, boolean recovering) throws JobPersistenceException {
+        applyClockToTrigger(trig);
         Calendar cal = null;
         if (trig.getCalendarName() != null) {
             cal = retrieveCalendar(conn, trig.getCalendarName());
@@ -1173,6 +1203,7 @@ public abstract class JobStoreSupport implements JobStore, Constants {
             OperableTrigger newTrigger, JobDetail job, boolean replaceExisting, String state,
             boolean forceState, boolean recovering)
         throws JobPersistenceException {
+        applyClockToTrigger(newTrigger);
 
         boolean existingTrigger = triggerExists(conn, newTrigger.getKey());
 
@@ -1539,8 +1570,11 @@ public abstract class JobStoreSupport implements JobStore, Constants {
     protected OperableTrigger retrieveTrigger(Connection conn, TriggerKey key)
         throws JobPersistenceException {
         try {
-
-            return getDelegate().selectTrigger(conn, key);
+            OperableTrigger trigger = getDelegate().selectTrigger(conn, key);
+            if (trigger != null) {
+                applyClockToTrigger(trigger);
+            }
+            return trigger;
         } catch (Exception e) {
             throw new JobPersistenceException("Couldn't retrieve trigger: "
                     + e.getMessage(), e);
@@ -1687,6 +1721,7 @@ public abstract class JobStoreSupport implements JobStore, Constants {
                     trigs = getDelegate().selectTriggersForCalendar(conn, calName);
 
                     for(OperableTrigger trigger: trigs) {
+                        applyClockToTrigger(trigger);
                         trigger.updateWithNewCalendar(calendar, getMisfireThreshold());
                         storeTrigger(conn, trigger, null, true, STATE_WAITING, false, false);
                     }
@@ -2131,6 +2166,9 @@ public abstract class JobStoreSupport implements JobStore, Constants {
         try {
             list = getDelegate()
                     .selectTriggersForJob(conn, key);
+            for (OperableTrigger trigger : list) {
+                applyClockToTrigger(trigger);
+            }
         } catch (Exception e) {
             throw new JobPersistenceException(
                     "Couldn't obtain triggers for job: " + e.getMessage(), e);
@@ -2148,7 +2186,11 @@ public abstract class JobStoreSupport implements JobStore, Constants {
         GroupMatcher<JobKey> jMatcher = jobMatcher == null ? GroupMatcher.anyGroup() : jobMatcher;
         GroupMatcher<TriggerKey> tMatcher = triggerMatcher == null ? GroupMatcher.anyGroup() : triggerMatcher;
         try {
-            return getDelegate().getTriggersByJobAndTriggerGroup(conn, jMatcher, tMatcher);
+            List<OperableTrigger> triggers = getDelegate().getTriggersByJobAndTriggerGroup(conn, jMatcher, tMatcher);
+            for (OperableTrigger trigger : triggers) {
+                applyClockToTrigger(trigger);
+            }
+            return triggers;
         } catch (JobPersistenceException jpe) {
             throw jpe;
         } catch (Exception e) {
@@ -2346,7 +2388,7 @@ public abstract class JobStoreSupport implements JobStore, Constants {
 
             boolean misfired = false;
 
-            if (schedulerRunning && status.getNextFireTime().before(new Date())) {
+            if (schedulerRunning && status.getNextFireTime().before(currentDate())) {
                 misfired = updateMisfiredTrigger(conn, key,
                     newState, true);
             }
@@ -2843,7 +2885,7 @@ public abstract class JobStoreSupport implements JobStore, Constants {
                     getDelegate().insertFiredTrigger(conn, nextTrigger, STATE_ACQUIRED, null);
 
                     if(acquiredTriggers.isEmpty()) {
-                        batchEnd = Math.max(nextFireTime.getTime(), System.currentTimeMillis()) + timeWindow;
+                        batchEnd = Math.max(nextFireTime.getTime(), currentTimeMillis()) + timeWindow;
                     }
                     acquiredTriggers.add(nextTrigger);
                 }
@@ -2954,6 +2996,7 @@ public abstract class JobStoreSupport implements JobStore, Constants {
         throws JobPersistenceException {
         JobDetail job;
         Calendar cal = null;
+        applyClockToTrigger(trigger);
 
         // Make sure trigger wasn't deleted, paused, or completed...
         try { // if trigger was deleted, state will be STATE_DELETED
@@ -3028,7 +3071,7 @@ public abstract class JobStoreSupport implements JobStore, Constants {
         job.getJobDataMap().clearDirtyFlag();
 
         return new TriggerFiredBundle(job, trigger, cal, trigger.getKey().getGroup()
-                .equals(Scheduler.DEFAULT_RECOVERY_GROUP), new Date(), trigger
+                .equals(Scheduler.DEFAULT_RECOVERY_GROUP), currentDate(), trigger
                 .getPreviousFireTime(), prevFireTime, trigger.getNextFireTime());
     }
 
@@ -3142,6 +3185,9 @@ public abstract class JobStoreSupport implements JobStore, Constants {
                     delegate = delegateClass.getDeclaredConstructor().newInstance();
 
                     delegate.initialize(getLog(), tablePrefix, instanceName, instanceId, getClassLoadHelper(), canUseProperties(), getDriverDelegateInitString());
+                    if (delegate instanceof ClockAware) {
+                        ((ClockAware) delegate).setClock(clock);
+                    }
                     delegate.setUseEnhancedStatements(this.useEnhancedStatements);
                 } catch (InstantiationException | IllegalAccessException | NoSuchMethodException |
                          InvocationTargetException e) {
@@ -3239,7 +3285,7 @@ public abstract class JobStoreSupport implements JobStore, Constants {
 
     protected boolean firstCheckIn = true;
 
-    protected long lastCheckin = System.currentTimeMillis();
+    protected long lastCheckin = currentTimeMillis();
     
     protected boolean doCheckin() throws JobPersistenceException {
         boolean transOwner = false;
@@ -3306,7 +3352,7 @@ public abstract class JobStoreSupport implements JobStore, Constants {
         try {
             List<SchedulerStateRecord> failedInstances = new LinkedList<>();
             boolean foundThisScheduler = false;
-            long timeNow = System.currentTimeMillis();
+            long timeNow = currentTimeMillis();
             
             List<SchedulerStateRecord> states = getDelegate().selectSchedulerStateRecords(conn, null);
 
@@ -3340,7 +3386,7 @@ public abstract class JobStoreSupport implements JobStore, Constants {
             
             return failedInstances;
         } catch (Exception e) {
-            lastCheckin = System.currentTimeMillis();
+            lastCheckin = currentTimeMillis();
             throw new JobPersistenceException("Failure identifying failed instances when checking-in: "
                     + e.getMessage(), e);
         }
@@ -3383,7 +3429,7 @@ public abstract class JobStoreSupport implements JobStore, Constants {
     protected long calcFailedIfAfter(SchedulerStateRecord rec) {
         return rec.getCheckinTimestamp() +
             Math.max(rec.getCheckinInterval(), 
-                    (System.currentTimeMillis() - lastCheckin)) +
+                    (currentTimeMillis() - lastCheckin)) +
             7500L;
     }
     
@@ -3396,7 +3442,7 @@ public abstract class JobStoreSupport implements JobStore, Constants {
             // FUTURE_TODO: handle self-failed-out
 
             // check in...
-            lastCheckin = System.currentTimeMillis();
+            lastCheckin = currentTimeMillis();
             if(getDelegate().updateSchedulerState(conn, getInstanceId(), lastCheckin) == 0) {
                 getDelegate().insertSchedulerState(conn, getInstanceId(),
                         lastCheckin, getClusterCheckinInterval());
@@ -3416,7 +3462,7 @@ public abstract class JobStoreSupport implements JobStore, Constants {
 
         if (!failedInstances.isEmpty()) {
 
-            long recoverIds = System.currentTimeMillis();
+            long recoverIds = currentTimeMillis();
 
             logWarnIfNonZero(failedInstances.size(),
                     "ClusterManager: detected " + failedInstances.size()
@@ -3484,6 +3530,7 @@ public abstract class JobStoreSupport implements JobStore, Constants {
                                 jd.put(Scheduler.FAILED_JOB_ORIGINAL_TRIGGER_SCHEDULED_FIRETIME_IN_MILLISECONDS, String.valueOf(ftRec.getScheduleTimestamp()));
                                 rcvryTrig.setJobDataMap(jd);
 
+                                applyClockToTrigger(rcvryTrig);
                                 rcvryTrig.computeFirstFireTime(null);
                                 storeTrigger(conn, rcvryTrig, null, false,
                                         STATE_WAITING, false, true);
@@ -3882,7 +3929,7 @@ public abstract class JobStoreSupport implements JobStore, Constants {
 
                 if (!shutdown) {
                     long timeToSleep = getClusterCheckinInterval();
-                    long transpiredTime = (System.currentTimeMillis() - lastCheckin);
+                    long transpiredTime = (currentTimeMillis() - lastCheckin);
                     timeToSleep = timeToSleep - transpiredTime;
                     if (timeToSleep <= 0) {
                         timeToSleep = 100L;
@@ -3955,7 +4002,7 @@ public abstract class JobStoreSupport implements JobStore, Constants {
             
             while (!shutdown) {
 
-                long sTime = System.currentTimeMillis();
+                long sTime = currentTimeMillis();
 
                 RecoverMisfiredJobsResult recoverMisfiredJobsResult = manage();
 
@@ -3966,7 +4013,7 @@ public abstract class JobStoreSupport implements JobStore, Constants {
                 if (!shutdown) {
                     long timeToSleep = 50L;  // At least a short pause to help balance threads
                     if (!recoverMisfiredJobsResult.hasMoreMisfiredTriggers()) {
-                        timeToSleep = getMisfireThreshold() - (System.currentTimeMillis() - sTime);
+                        timeToSleep = getMisfireThreshold() - (currentTimeMillis() - sTime);
                         if (timeToSleep <= 0) {
                             timeToSleep = 50L;
                         }

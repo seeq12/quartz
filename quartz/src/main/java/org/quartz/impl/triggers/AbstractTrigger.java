@@ -19,6 +19,10 @@
 
 package org.quartz.impl.triggers;
 
+import java.time.Clock;
+import java.util.Date;
+import java.util.Objects;
+
 import org.quartz.Calendar;
 import org.quartz.CronTrigger;
 import org.quartz.JobDataMap;
@@ -32,6 +36,7 @@ import org.quartz.SimpleTrigger;
 import org.quartz.Trigger;
 import org.quartz.TriggerBuilder;
 import org.quartz.TriggerKey;
+import org.quartz.spi.ClockAware;
 import org.quartz.spi.OperableTrigger;
 
 
@@ -59,7 +64,7 @@ import org.quartz.spi.OperableTrigger;
  * @author James House
  * @author Sharada Jambula
  */
-public abstract class AbstractTrigger<T extends Trigger> implements OperableTrigger {
+public abstract class AbstractTrigger<T extends Trigger> implements OperableTrigger, ClockAware {
 
     private static final long serialVersionUID = -3904243490805975570L;
 
@@ -95,6 +100,8 @@ public abstract class AbstractTrigger<T extends Trigger> implements OperableTrig
     private int priority = DEFAULT_PRIORITY;
 
     private transient TriggerKey key = null;
+
+    private transient Clock clock = Clock.systemDefaultZone();
 
     /*
     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -616,6 +623,26 @@ public abstract class AbstractTrigger<T extends Trigger> implements OperableTrig
      */
     public String getFireInstanceId() {
         return fireInstanceId;
+    }
+
+    @Override
+    public void setClock(Clock clock) {
+        this.clock = Objects.requireNonNull(clock, "clock cannot be null");
+    }
+
+    protected Clock getClock() {
+        if (clock == null) {
+            clock = Clock.systemDefaultZone();
+        }
+        return clock;
+    }
+
+    protected long currentTimeMillis() {
+        return getClock().millis();
+    }
+
+    protected Date currentDate() {
+        return new Date(currentTimeMillis());
     }
 
     /**

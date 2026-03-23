@@ -29,14 +29,21 @@ import static org.mockito.Mockito.when;
 
 import java.io.IOException;
 import java.io.NotSerializableException;
+import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.Date;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.quartz.JobDetail;
 import org.quartz.JobPersistenceException;
+import org.quartz.JobKey;
 import org.quartz.TriggerKey;
 import org.quartz.spi.OperableTrigger;
 import org.slf4j.LoggerFactory;
@@ -163,6 +170,56 @@ public class StdJDBCDelegateTest  {
         List<TriggerKey> triggerKeys = jdbcDelegate.selectTriggerToAcquire(conn, Long.MAX_VALUE, Long.MIN_VALUE, 10);
 
         assertThat(triggerKeys, iterableWithSize(10));
+    }
+
+    @Test
+    void testInsertFiredTriggerUsesInjectedClock() throws Exception {
+        StdJDBCDelegate jdbcDelegate = new StdJDBCDelegate();
+        jdbcDelegate.initialize(LoggerFactory.getLogger(getClass()), "QRTZ_", "TESTSCHED", "INSTANCE", new SimpleClassLoadHelper(), false, "");
+        jdbcDelegate.setClock(Clock.fixed(Instant.ofEpochMilli(123_456_789L), ZoneOffset.UTC));
+
+        Connection conn = mock(Connection.class);
+        PreparedStatement preparedStatement = mock(PreparedStatement.class);
+        when(conn.prepareStatement(anyString())).thenReturn(preparedStatement);
+
+        OperableTrigger trigger = mock(OperableTrigger.class);
+        when(trigger.getFireInstanceId()).thenReturn("fireId");
+        when(trigger.getKey()).thenReturn(TriggerKey.triggerKey("trigger", "group"));
+        when(trigger.getNextFireTime()).thenReturn(new Date(2_000L));
+        when(trigger.getJobKey()).thenReturn(JobKey.jobKey("job", "group"));
+        when(trigger.getPriority()).thenReturn(5);
+
+        JobDetail job = mock(JobDetail.class);
+        when(job.isConcurrentExecutionDisallowed()).thenReturn(false);
+        when(job.requestsRecovery()).thenReturn(false);
+
+        jdbcDelegate.insertFiredTrigger(conn, trigger, "WAITING", job);
+
+        verify(preparedStatement).setBigDecimal(5, new BigDecimal("123456789"));
+    }
+
+    @Test
+    void testUpdateFiredTriggerUsesInjectedClock() throws Exception {
+        StdJDBCDelegate jdbcDelegate = new StdJDBCDelegate();
+        jdbcDelegate.initialize(LoggerFactory.getLogger(getClass()), "QRTZ_", "TESTSCHED", "INSTANCE", new SimpleClassLoadHelper(), false, "");
+        jdbcDelegate.setClock(Clock.fixed(Instant.ofEpochMilli(987_654_321L), ZoneOffset.UTC));
+
+        Connection conn = mock(Connection.class);
+        PreparedStatement preparedStatement = mock(PreparedStatement.class);
+        when(conn.prepareStatement(anyString())).thenReturn(preparedStatement);
+
+        OperableTrigger trigger = mock(OperableTrigger.class);
+        when(trigger.getFireInstanceId()).thenReturn("fireId");
+        when(trigger.getNextFireTime()).thenReturn(new Date(3_000L));
+        when(trigger.getJobKey()).thenReturn(JobKey.jobKey("job", "group"));
+
+        JobDetail job = mock(JobDetail.class);
+        when(job.isConcurrentExecutionDisallowed()).thenReturn(true);
+        when(job.requestsRecovery()).thenReturn(true);
+
+        jdbcDelegate.updateFiredTrigger(conn, trigger, "ACQUIRED", job);
+
+        verify(preparedStatement).setBigDecimal(2, new BigDecimal("987654321"));
     }
 
     static class TestStdJDBCDelegate extends StdJDBCDelegate {

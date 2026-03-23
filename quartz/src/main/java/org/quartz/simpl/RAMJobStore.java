@@ -18,6 +18,7 @@
 
 package org.quartz.simpl;
 
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -28,6 +29,7 @@ import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.Map.Entry;
@@ -47,6 +49,7 @@ import org.quartz.Trigger.TriggerState;
 import org.quartz.Trigger.TriggerTimeComparator;
 import org.quartz.impl.matchers.GroupMatcher;
 import org.quartz.impl.matchers.StringMatcher;
+import org.quartz.spi.ClockAware;
 import org.quartz.spi.ClassLoadHelper;
 import org.quartz.spi.JobStore;
 import org.quartz.spi.OperableTrigger;
@@ -73,7 +76,7 @@ import org.slf4j.LoggerFactory;
  * @author Sharada Jambula
  * @author Eric Mueller
  */
-public class RAMJobStore implements JobStore {
+public class RAMJobStore implements JobStore, ClockAware {
 
     /*
      * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -111,6 +114,8 @@ public class RAMJobStore implements JobStore {
 
     private final Logger log = LoggerFactory.getLogger(getClass());
 
+    private Clock clock = Clock.systemDefaultZone();
+
     /*
      * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
      * 
@@ -125,6 +130,25 @@ public class RAMJobStore implements JobStore {
      * </p>
      */
     public RAMJobStore() {
+    }
+
+    @Override
+    public void setClock(Clock clock) {
+        this.clock = Objects.requireNonNull(clock, "clock cannot be null");
+    }
+
+    protected long currentTimeMillis() {
+        return clock.millis();
+    }
+
+    protected Date currentDate() {
+        return new Date(currentTimeMillis());
+    }
+
+    protected void applyClockToTrigger(OperableTrigger trigger) {
+        if (trigger instanceof ClockAware) {
+            ((ClockAware) trigger).setClock(clock);
+        }
     }
 
     /*
@@ -400,7 +424,9 @@ public class RAMJobStore implements JobStore {
      */
     public void storeTrigger(OperableTrigger newTrigger,
             boolean replaceExisting) throws JobPersistenceException {
+        applyClockToTrigger(newTrigger);
         TriggerWrapper tw = new TriggerWrapper((OperableTrigger)newTrigger.clone());
+        applyClockToTrigger(tw.trigger);
 
         synchronized (lock) {
             if (triggersByKey.get(tw.key) != null) {
@@ -648,8 +674,13 @@ public class RAMJobStore implements JobStore {
     public OperableTrigger retrieveTrigger(TriggerKey triggerKey) {
         synchronized(lock) {
             TriggerWrapper tw = triggersByKey.get(triggerKey);
-    
-            return (tw != null) ? (OperableTrigger)tw.getTrigger().clone() : null;
+            if (tw == null) {
+                return null;
+            }
+
+            OperableTrigger trigger = (OperableTrigger) tw.getTrigger().clone();
+            applyClockToTrigger(trigger);
+            return trigger;
         }
     }
     
@@ -806,6 +837,7 @@ public class RAMJobStore implements JobStore {
             if(obj != null && updateTriggers) {
                 for (TriggerWrapper tw : getTriggerWrappersForCalendar(name)) {
                     OperableTrigger trig = tw.getTrigger();
+                    applyClockToTrigger(trig);
                     boolean removed = timeTriggers.remove(tw);
 
                     trig.updateWithNewCalendar(calendar, getMisfireThreshold());
@@ -1069,7 +1101,9 @@ public class RAMJobStore implements JobStore {
             List<TriggerWrapper> jobList = triggersByJob.get(jobKey);
             if(jobList != null) {
                 for(TriggerWrapper tw : jobList) {
-                    trigList.add((OperableTrigger) tw.trigger.clone());
+                    OperableTrigger trigger = (OperableTrigger) tw.trigger.clone();
+                    applyClockToTrigger(trigger);
+                    trigList.add(trigger);
                 }
             }
         }
@@ -1453,8 +1487,9 @@ public class RAMJobStore implements JobStore {
     }
 
     protected boolean applyMisfire(TriggerWrapper tw) {
+        applyClockToTrigger(tw.trigger);
 
-        long misfireTime = System.currentTimeMillis();
+        long misfireTime = currentTimeMillis();
         if (getMisfireThreshold() > 0) {
             misfireTime -= getMisfireThreshold();
         }
@@ -1522,6 +1557,8 @@ public class RAMJobStore implements JobStore {
                     break;
                 }
 
+                applyClockToTrigger(tw.trigger);
+
                 if (tw.trigger.getNextFireTime() == null) {
                     continue;
                 }
@@ -1554,8 +1591,9 @@ public class RAMJobStore implements JobStore {
                 tw.state = TriggerWrapper.STATE_ACQUIRED;
                 tw.trigger.setFireInstanceId(getFiredTriggerRecordId());
                 OperableTrigger trig = (OperableTrigger) tw.trigger.clone();
+                applyClockToTrigger(trig);
                 if (result.isEmpty()) {
-                    batchEnd = Math.max(tw.trigger.getNextFireTime().getTime(), System.currentTimeMillis()) + timeWindow;
+                    batchEnd = Math.max(tw.trigger.getNextFireTime().getTime(), currentTimeMillis()) + timeWindow;
                 }
                 result.add(trig);
                 if (result.size() == maxCount)
@@ -1599,11 +1637,13 @@ public class RAMJobStore implements JobStore {
             List<TriggerFiredResult> results = new ArrayList<>();
 
             for (OperableTrigger trigger : firedTriggers) {
+                applyClockToTrigger(trigger);
                 TriggerWrapper tw = triggersByKey.get(trigger.getKey());
                 // was the trigger deleted since being acquired?
                 if (tw == null) {
                     continue;
                 }
+                applyClockToTrigger(tw.trigger);
                 // was the trigger completed, paused, blocked, etc. since being acquired?
                 if (tw.state != TriggerWrapper.STATE_ACQUIRED) {
                     continue;
@@ -1626,7 +1666,7 @@ public class RAMJobStore implements JobStore {
 
                 TriggerFiredBundle bundle = new TriggerFiredBundle(retrieveJob(
                         tw.jobKey), trigger, cal,
-                        false, new Date(), trigger.getPreviousFireTime(), prevFireTime,
+                        false, currentDate(), trigger.getPreviousFireTime(), prevFireTime,
                         trigger.getNextFireTime());
 
                 JobDetail job = bundle.getJobDetail();

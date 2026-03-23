@@ -70,6 +70,7 @@ import org.quartz.impl.SchedulerRepository;
 import org.quartz.impl.matchers.GroupMatcher;
 import org.quartz.listeners.SchedulerListenerSupport;
 import org.quartz.simpl.PropertySettingJobFactory;
+import org.quartz.spi.ClockAware;
 import org.quartz.spi.JobFactory;
 import org.quartz.spi.OperableTrigger;
 import org.quartz.spi.SchedulerPlugin;
@@ -529,7 +530,7 @@ public class QuartzScheduler implements RemotableQuartzScheduler {
         notifySchedulerListenersStarting();
 
         if (initialStart == null) {
-            initialStart = new Date();
+            initialStart = currentDate();
             this.resources.getJobStore().schedulerStarted();            
             startPlugins();
         } else {
@@ -817,6 +818,7 @@ public class QuartzScheduler implements RemotableQuartzScheduler {
         }
         
         OperableTrigger trig = (OperableTrigger)trigger;
+        applyClockToTrigger(trig);
 
         if (trigger.getJobKey() == null) {
             trig.setJobKey(jobDetail.getKey());
@@ -866,6 +868,7 @@ public class QuartzScheduler implements RemotableQuartzScheduler {
         }
 
         OperableTrigger trig = (OperableTrigger)trigger;
+        applyClockToTrigger(trig);
         
         trig.validate();
 
@@ -988,6 +991,7 @@ public class QuartzScheduler implements RemotableQuartzScheduler {
             for(Trigger trigger: triggers) {
                 OperableTrigger opt = (OperableTrigger)trigger;
                 opt.setJobKey(job.getKey());
+                applyClockToTrigger(opt);
 
                 opt.validate();
 
@@ -1084,6 +1088,7 @@ public class QuartzScheduler implements RemotableQuartzScheduler {
         }
 
         OperableTrigger trig = (OperableTrigger)newTrigger;
+        applyClockToTrigger(trig);
         Trigger oldTrigger = getTrigger(triggerKey);
         if (oldTrigger == null) {
             return null;
@@ -1136,7 +1141,12 @@ public class QuartzScheduler implements RemotableQuartzScheduler {
     public void triggerJob(JobKey jobKey, JobDataMap data) throws SchedulerException {
         validateState();
 
-        OperableTrigger trig = (OperableTrigger) newTrigger().withIdentity(newTriggerId(), Scheduler.DEFAULT_GROUP).forJob(jobKey).build();
+        OperableTrigger trig = (OperableTrigger) newTrigger()
+                .withIdentity(newTriggerId(), Scheduler.DEFAULT_GROUP)
+                .forJob(jobKey)
+                .startAt(currentDate())
+                .build();
+        applyClockToTrigger(trig);
         trig.computeFirstFireTime(null);
         if(data != null) {
             trig.setJobDataMap(data);
@@ -1164,6 +1174,7 @@ public class QuartzScheduler implements RemotableQuartzScheduler {
     public void triggerJob(OperableTrigger trig) throws SchedulerException {
         validateState();
 
+        applyClockToTrigger(trig);
         trig.computeFirstFireTime(null);
 
         boolean collision = true;
@@ -1178,6 +1189,16 @@ public class QuartzScheduler implements RemotableQuartzScheduler {
 
         notifySchedulerThread(trig.getNextFireTime().getTime());
         notifySchedulerListenersScheduled(trig);
+    }
+
+    private Date currentDate() {
+        return new Date(resources.getClock().millis());
+    }
+
+    private void applyClockToTrigger(OperableTrigger trigger) {
+        if (trigger instanceof ClockAware) {
+            ((ClockAware) trigger).setClock(resources.getClock());
+        }
     }
     
     /**

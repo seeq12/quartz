@@ -309,7 +309,7 @@ public class CronTriggerImpl extends AbstractTrigger<CronTrigger> implements Cro
     @Override
     public Date getFireTimeAfter(Date afterTime) {
         if (afterTime == null) {
-            afterTime = new Date();
+            afterTime = currentDate();
         }
 
         if (getStartTime().after(afterTime)) {
@@ -397,14 +397,14 @@ public class CronTriggerImpl extends AbstractTrigger<CronTrigger> implements Cro
         }
 
         if (instr == MISFIRE_INSTRUCTION_DO_NOTHING) {
-            Date newFireTime = getFireTimeAfter(new Date());
+            Date newFireTime = getFireTimeAfter(currentDate());
             while (newFireTime != null && cal != null
                     && !cal.isTimeIncluded(newFireTime.getTime())) {
                 newFireTime = getFireTimeAfter(newFireTime);
             }
             setNextFireTime(newFireTime);
         } else if (instr == MISFIRE_INSTRUCTION_FIRE_ONCE_NOW) {
-            setNextFireTime(new Date());
+            setNextFireTime(currentDate());
         }
     }
 
@@ -516,7 +516,7 @@ public class CronTriggerImpl extends AbstractTrigger<CronTrigger> implements Cro
             return;
         }
         
-        Date now = new Date();
+        Date now = currentDate();
         while (nextFireTime != null && !calendar.isTimeIncluded(nextFireTime.getTime())) {
 
             nextFireTime = getFireTimeAfter(nextFireTime);
@@ -636,4 +636,3 @@ public class CronTriggerImpl extends AbstractTrigger<CronTrigger> implements Cro
 
     
 }
-

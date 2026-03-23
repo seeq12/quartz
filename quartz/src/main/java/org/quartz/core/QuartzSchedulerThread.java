@@ -142,6 +142,10 @@ public class QuartzSchedulerThread extends Thread {
         return idleWaitTime - random.nextInt(idleWaitVariableness);
     }
 
+    private long currentTimeMillis() {
+        return qsRsrcs.getClock().millis();
+    }
+
     /**
      * <p>
      * Signals the main processing loop to pause at the next possible point.
@@ -287,7 +291,7 @@ public class QuartzSchedulerThread extends Thread {
 
                     List<OperableTrigger> triggers;
 
-                    long now = System.currentTimeMillis();
+                    long now = currentTimeMillis();
 
                     clearSignaledSchedulingChange();
                     try {
@@ -316,7 +320,7 @@ public class QuartzSchedulerThread extends Thread {
 
                     if (triggers != null && !triggers.isEmpty()) {
 
-                        now = System.currentTimeMillis();
+                        now = currentTimeMillis();
                         long triggerTime = triggers.get(0).getNextFireTime().getTime();
                         long timeUntilTrigger = triggerTime - now;
                         while(timeUntilTrigger > 2) {
@@ -328,7 +332,7 @@ public class QuartzSchedulerThread extends Thread {
                                     try {
                                         // we could have blocked a long while
                                         // on 'synchronize', so we must recompute
-                                        now = System.currentTimeMillis();
+                                        now = currentTimeMillis();
                                         timeUntilTrigger = triggerTime - now;
                                         if(timeUntilTrigger >= 1)
                                             sigLock.wait(timeUntilTrigger);
@@ -344,7 +348,7 @@ public class QuartzSchedulerThread extends Thread {
                             if(releaseIfScheduleChangedSignificantly(triggers, triggerTime)) {
                                 break;
                             }
-                            now = System.currentTimeMillis();
+                            now = currentTimeMillis();
                             timeUntilTrigger = triggerTime - now;
                         }
 
@@ -424,7 +428,7 @@ public class QuartzSchedulerThread extends Thread {
                     continue; // while (!halted)
                 }
 
-                long now = System.currentTimeMillis();
+                long now = currentTimeMillis();
                 long waitTime = now + getRandomizedIdleWaitTime();
                 long timeUntilContinue = waitTime - now;
                 synchronized(sigLock) {
@@ -522,7 +526,7 @@ public class QuartzSchedulerThread extends Thread {
 
             if(earlier) {
                 // so the new time is considered earlier, but is it enough earlier?
-                long diff = oldTime - System.currentTimeMillis();
+                long diff = oldTime - currentTimeMillis();
                 if(diff < (qsRsrcs.getJobStore().supportsPersistence() ? 70L : 7L))
                     earlier = false;
             }
