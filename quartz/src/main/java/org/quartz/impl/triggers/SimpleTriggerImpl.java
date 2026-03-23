@@ -133,6 +133,7 @@ public class SimpleTriggerImpl extends AbstractTrigger<SimpleTrigger> implements
     @Deprecated
     public SimpleTriggerImpl(String name, String group) {
         this(name, group, new Date(), null, 0, 0);
+        markStartTimeUsesCurrentClock();
     }
 
     /**
@@ -160,6 +161,7 @@ public class SimpleTriggerImpl extends AbstractTrigger<SimpleTrigger> implements
     public SimpleTriggerImpl(String name, String group, int repeatCount,
             long repeatInterval) {
         this(name, group, new Date(), null, repeatCount, repeatInterval);
+        markStartTimeUsesCurrentClock();
     }
 
     /**
@@ -295,6 +297,9 @@ public class SimpleTriggerImpl extends AbstractTrigger<SimpleTrigger> implements
      */
     @Override
     public Date getStartTime() {
+        if (startTime == null) {
+            setStartTimeUsingCurrentClock();
+        }
         return startTime;
     }
 
@@ -308,6 +313,7 @@ public class SimpleTriggerImpl extends AbstractTrigger<SimpleTrigger> implements
      */
     @Override
     public void setStartTime(Date startTime) {
+        markStartTimeExplicit();
         if (startTime == null) {
             throw new IllegalArgumentException("Start time cannot be null");
         }
@@ -663,6 +669,8 @@ public class SimpleTriggerImpl extends AbstractTrigger<SimpleTrigger> implements
                 return null;
             }
         }
+
+        bindStartTimeToCurrentClock();
         
         return nextFireTime;
     }

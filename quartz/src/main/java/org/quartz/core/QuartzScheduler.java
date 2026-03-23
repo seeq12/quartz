@@ -209,6 +209,7 @@ public class QuartzScheduler implements RemotableQuartzScheduler {
         }
 
         this.schedThread = new QuartzSchedulerThread(this, resources);
+        resources.setClockChangeListener(() -> this.schedThread.signalSchedulingChange(0L));
         ThreadExecutor schedThreadExecutor = resources.getThreadExecutor();
         schedThreadExecutor.execute(this.schedThread);
         if (idleWaitTime > 0) {
@@ -680,6 +681,7 @@ public class QuartzScheduler implements RemotableQuartzScheduler {
 
         standby();
 
+        resources.clearClockChangeListener();
         schedThread.halt(waitForJobsToComplete);
         
         notifySchedulerListenersShuttingdown();

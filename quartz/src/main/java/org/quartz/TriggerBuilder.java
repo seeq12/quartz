@@ -21,6 +21,7 @@ package org.quartz;
 import java.time.Instant;
 import java.util.Date;
 
+import org.quartz.impl.triggers.AbstractTrigger;
 import org.quartz.spi.MutableTrigger;
 import org.quartz.utils.Key;
 
@@ -68,6 +69,7 @@ public class TriggerBuilder<T extends Trigger> {
     private TriggerKey key;
     private String description;
     private Date startTime = new Date();
+    private boolean startTimeUsesCurrentClock = true;
     private Date endTime;
     private int priority = Trigger.DEFAULT_PRIORITY;
     private String calendarName;
@@ -105,6 +107,9 @@ public class TriggerBuilder<T extends Trigger> {
         trig.setCalendarName(calendarName);
         trig.setDescription(description);
         trig.setStartTime(startTime);
+        if (startTimeUsesCurrentClock && trig instanceof AbstractTrigger<?>) {
+            ((AbstractTrigger<?>) trig).markStartTimeUsesCurrentClock();
+        }
         trig.setEndTime(endTime);
         if(key == null)
             key = new TriggerKey(Key.createUniqueName(null), null);
@@ -224,6 +229,7 @@ public class TriggerBuilder<T extends Trigger> {
      */
     public TriggerBuilder<T> startAt(Date triggerStartTime) {
         this.startTime = triggerStartTime;
+        this.startTimeUsesCurrentClock = false;
         return this;
     }
 
@@ -238,6 +244,7 @@ public class TriggerBuilder<T extends Trigger> {
      */
     public TriggerBuilder<T> startAt(Instant triggerStartTime){
         this.startTime = Date.from(triggerStartTime);
+        this.startTimeUsesCurrentClock = false;
         return this;
     }
     
@@ -251,6 +258,7 @@ public class TriggerBuilder<T extends Trigger> {
      */
     public TriggerBuilder<T> startNow() {
         this.startTime = new Date();
+        this.startTimeUsesCurrentClock = true;
         return this;
     }
 

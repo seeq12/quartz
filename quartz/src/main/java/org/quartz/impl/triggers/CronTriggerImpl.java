@@ -105,7 +105,7 @@ public class CronTriggerImpl extends AbstractTrigger<CronTrigger> implements Cro
      */
     public CronTriggerImpl() {
         super();
-        setStartTime(new Date());
+        setStartTimeUsingCurrentClock();
         setTimeZone(TimeZone.getDefault());
     }
 
@@ -160,6 +160,7 @@ public class CronTriggerImpl extends AbstractTrigger<CronTrigger> implements Cro
 
     @Override
     public void setStartTime(Date startTime) {
+        markStartTimeExplicit();
         if (startTime == null) {
             throw new IllegalArgumentException("Start time cannot be null");
         }
@@ -565,6 +566,8 @@ public class CronTriggerImpl extends AbstractTrigger<CronTrigger> implements Cro
                 && !calendar.isTimeIncluded(nextFireTime.getTime())) {
             nextFireTime = getFireTimeAfter(nextFireTime);
         }
+
+        bindStartTimeToCurrentClock();
 
         return nextFireTime;
     }

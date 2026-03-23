@@ -48,6 +48,25 @@ class TriggerClockTest {
     }
 
     @Test
+    void simpleTriggerImplicitStartTimeUsesInjectedClock() {
+        SimpleTriggerImpl trigger = new SimpleTriggerImpl();
+        setClock(trigger, fixedClock(35_000L));
+
+        assertEquals(date(35_000L), trigger.getStartTime());
+    }
+
+    @Test
+    void simpleTriggerImplicitStartTimeStopsFollowingClockAfterFirstFireTimeIsComputed() {
+        SimpleTriggerImpl trigger = new SimpleTriggerImpl();
+        setClock(trigger, fixedClock(1_000L));
+
+        trigger.computeFirstFireTime(null);
+        setClock(trigger, fixedClock(5_000L));
+
+        assertEquals(date(1_000L), trigger.getStartTime());
+    }
+
+    @Test
     void simpleTriggerUpdateAfterMisfireUsesInjectedClock() {
         SimpleTriggerImpl trigger = new SimpleTriggerImpl();
         trigger.setStartTime(date(0L));
@@ -87,6 +106,14 @@ class TriggerClockTest {
         setClock(trigger, fixedClock("2024-05-20T10:15:30Z"));
 
         assertEquals(date("2024-05-20T10:16:00Z"), trigger.getFireTimeAfter(null));
+    }
+
+    @Test
+    void cronTriggerImplicitStartTimeUsesInjectedClock() {
+        CronTriggerImpl trigger = new CronTriggerImpl();
+        setClock(trigger, fixedClock("2024-05-20T10:15:30Z"));
+
+        assertEquals(date("2024-05-20T10:15:30Z"), trigger.getStartTime());
     }
 
     @Test
@@ -134,6 +161,14 @@ class TriggerClockTest {
         } finally {
             TimeZone.setDefault(originalTimeZone);
         }
+    }
+
+    @Test
+    void dailyTimeIntervalTriggerImplicitStartTimeUsesInjectedClock() {
+        DailyTimeIntervalTriggerImpl trigger = new DailyTimeIntervalTriggerImpl();
+        setClock(trigger, fixedClock("2024-05-20T10:15:30Z"));
+
+        assertEquals(date("2024-05-20T10:15:30Z"), trigger.getStartTime());
     }
 
     @Test
@@ -190,6 +225,14 @@ class TriggerClockTest {
         setClock(trigger, fixedClock("2024-05-20T10:15:30Z"));
 
         assertEquals(date("2024-05-21T00:00:00Z"), trigger.getFireTimeAfter(null));
+    }
+
+    @Test
+    void calendarIntervalTriggerImplicitStartTimeUsesInjectedClock() {
+        CalendarIntervalTriggerImpl trigger = new CalendarIntervalTriggerImpl();
+        setClock(trigger, fixedClock("2024-05-20T10:15:30Z"));
+
+        assertEquals(date("2024-05-20T10:15:30Z"), trigger.getStartTime());
     }
 
     @Test

@@ -103,6 +103,12 @@ public abstract class AbstractTrigger<T extends Trigger> implements OperableTrig
 
     private transient Clock clock = Clock.systemDefaultZone();
 
+    private boolean startTimeUsesCurrentClock = false;
+
+    private boolean startTimeBoundToCurrentClock = false;
+
+    private transient boolean updatingStartTimeFromClock = false;
+
     /*
     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     *
@@ -625,9 +631,48 @@ public abstract class AbstractTrigger<T extends Trigger> implements OperableTrig
         return fireInstanceId;
     }
 
+    /**
+     * Used by Quartz builders and legacy constructors when a trigger's start
+     * time came from "now" rather than an explicit user-provided instant.
+     */
+    public final void markStartTimeUsesCurrentClock() {
+        this.startTimeUsesCurrentClock = true;
+        this.startTimeBoundToCurrentClock = false;
+    }
+
+    protected final void markStartTimeExplicit() {
+        if (!updatingStartTimeFromClock) {
+            this.startTimeUsesCurrentClock = false;
+            this.startTimeBoundToCurrentClock = true;
+        }
+    }
+
+    protected final void setStartTimeUsingCurrentClock() {
+        markStartTimeUsesCurrentClock();
+        refreshStartTimeFromClock();
+    }
+
+    protected final void bindStartTimeToCurrentClock() {
+        if (startTimeUsesCurrentClock) {
+            this.startTimeBoundToCurrentClock = true;
+        }
+    }
+
+    private void refreshStartTimeFromClock() {
+        updatingStartTimeFromClock = true;
+        try {
+            setStartTime(currentDate());
+        } finally {
+            updatingStartTimeFromClock = false;
+        }
+    }
+
     @Override
     public void setClock(Clock clock) {
         this.clock = Objects.requireNonNull(clock, "clock cannot be null");
+        if (startTimeUsesCurrentClock && !startTimeBoundToCurrentClock) {
+            refreshStartTimeFromClock();
+        }
     }
 
     protected Clock getClock() {

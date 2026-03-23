@@ -169,6 +169,7 @@ public class DailyTimeIntervalTriggerImpl extends AbstractTrigger<DailyTimeInter
     public DailyTimeIntervalTriggerImpl(String name, String group, TimeOfDay startTimeOfDay, 
             TimeOfDay endTimeOfDay, IntervalUnit intervalUnit, int repeatInterval) {
         this(name, group, new Date(), null, startTimeOfDay, endTimeOfDay, intervalUnit, repeatInterval);
+        markStartTimeUsesCurrentClock();
     }
     
     /**
@@ -288,7 +289,7 @@ public class DailyTimeIntervalTriggerImpl extends AbstractTrigger<DailyTimeInter
     @Override
     public Date getStartTime() {
         if(startTime == null) {
-            startTime = new Date();
+            setStartTimeUsingCurrentClock();
         }
         return startTime;
     }
@@ -303,6 +304,7 @@ public class DailyTimeIntervalTriggerImpl extends AbstractTrigger<DailyTimeInter
      */
     @Override
     public void setStartTime(Date startTime) {
+        markStartTimeExplicit();
         if (startTime == null) {
             throw new IllegalArgumentException("Start time cannot be null");
         }
@@ -574,6 +576,8 @@ public class DailyTimeIntervalTriggerImpl extends AbstractTrigger<DailyTimeInter
               return null;
           }
       }
+
+      bindStartTimeToCurrentClock();
       
       return nextFireTime;
     }

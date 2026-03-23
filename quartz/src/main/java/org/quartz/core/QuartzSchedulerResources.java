@@ -27,6 +27,7 @@ import java.util.Objects;
 import org.quartz.management.ManagementRESTServiceConfiguration;
 import org.quartz.spi.ClockAware;
 import org.quartz.spi.JobStore;
+import org.quartz.spi.NotifyingClock;
 import org.quartz.spi.SchedulerPlugin;
 import org.quartz.spi.ThreadExecutor;
 import org.quartz.spi.ThreadPool;
@@ -94,6 +95,10 @@ public class QuartzSchedulerResources {
     private ThreadExecutor threadExecutor;
 
     private Clock clock = Clock.systemDefaultZone();
+
+    private Runnable clockChangeListener;
+
+    private NotifyingClock registeredClockNotifier;
 
     private long batchTimeWindow = 0;
 
@@ -380,8 +385,23 @@ public class QuartzSchedulerResources {
     }
 
     public void setClock(Clock clock) {
+        unregisterClockChangeListener(clockChangeListener);
         this.clock = Objects.requireNonNull(clock, "clock cannot be null");
         propagateClock(jobStore);
+        registerClockChangeListener();
+        notifyClockChanged();
+    }
+
+    void setClockChangeListener(Runnable clockChangeListener) {
+        Runnable previousListener = this.clockChangeListener;
+        this.clockChangeListener = Objects.requireNonNull(clockChangeListener, "clockChangeListener cannot be null");
+        unregisterClockChangeListener(previousListener);
+        registerClockChangeListener();
+    }
+
+    void clearClockChangeListener() {
+        unregisterClockChangeListener(clockChangeListener);
+        this.clockChangeListener = null;
     }
 
     /**
@@ -601,6 +621,30 @@ public class QuartzSchedulerResources {
     private void propagateClock(Object component) {
         if (component instanceof ClockAware) {
             ((ClockAware) component).setClock(clock);
+        }
+    }
+
+    private void registerClockChangeListener() {
+        if (clockChangeListener == null || !(clock instanceof NotifyingClock)) {
+            return;
+        }
+
+        registeredClockNotifier = (NotifyingClock) clock;
+        registeredClockNotifier.addClockChangeListener(clockChangeListener);
+    }
+
+    private void unregisterClockChangeListener(Runnable listener) {
+        if (registeredClockNotifier == null || listener == null) {
+            return;
+        }
+
+        registeredClockNotifier.removeClockChangeListener(listener);
+        registeredClockNotifier = null;
+    }
+
+    private void notifyClockChanged() {
+        if (clockChangeListener != null) {
+            clockChangeListener.run();
         }
     }
 

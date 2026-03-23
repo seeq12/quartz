@@ -17,21 +17,29 @@
 package org.quartz;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Field;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Date;
 import java.util.List;
 import java.util.Properties;
+import java.util.TimeZone;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 import org.quartz.core.QuartzScheduler;
 import org.quartz.core.QuartzSchedulerResources;
 import org.quartz.impl.StdScheduler;
 import org.quartz.impl.StdSchedulerFactory;
+import org.quartz.spi.NotifyingClock;
 
 class InjectableClockSchedulerTest {
 
@@ -78,6 +86,98 @@ class InjectableClockSchedulerTest {
         }
     }
 
+    @Test
+    void triggerBuilderStartNowUsesInjectedClockWhenScheduled() throws Exception {
+        Scheduler scheduler = createScheduler("ClockStartNowScheduler");
+        Clock clock = fixedClock("2024-05-20T10:15:30Z");
+        injectClock(scheduler, clock);
+
+        try {
+            JobDetail job = JobBuilder.newJob(EmptyJob.class)
+                    .withIdentity("job", "group")
+                    .build();
+
+            Trigger trigger = TriggerBuilder.newTrigger()
+                    .withIdentity("trigger", "group")
+                    .forJob(job)
+                    .startNow()
+                    .build();
+
+            Date fireTime = scheduler.scheduleJob(job, trigger);
+            Trigger scheduledTrigger = scheduler.getTrigger(trigger.getKey());
+            Date now = Date.from(clock.instant());
+
+            assertEquals(now, fireTime);
+            assertEquals(now, scheduledTrigger.getStartTime());
+            assertEquals(now, scheduledTrigger.getNextFireTime());
+        } finally {
+            scheduler.shutdown(true);
+        }
+    }
+
+    @Test
+    void cronTriggerWithoutExplicitStartUsesInjectedClockWhenScheduled() throws Exception {
+        Scheduler scheduler = createScheduler("ClockCronTriggerScheduler");
+        Clock clock = fixedClock("2024-05-20T10:15:30Z");
+        injectClock(scheduler, clock);
+
+        try {
+            JobDetail job = JobBuilder.newJob(EmptyJob.class)
+                    .withIdentity("job", "group")
+                    .build();
+
+            Trigger trigger = TriggerBuilder.newTrigger()
+                    .withIdentity("trigger", "group")
+                    .forJob(job)
+                    .withSchedule(CronScheduleBuilder.cronSchedule("0 * * * * ?")
+                            .inTimeZone(TimeZone.getTimeZone("UTC")))
+                    .build();
+
+            Date fireTime = scheduler.scheduleJob(job, trigger);
+            Trigger scheduledTrigger = scheduler.getTrigger(trigger.getKey());
+
+            assertEquals(Date.from(clock.instant()), scheduledTrigger.getStartTime());
+            assertEquals(date("2024-05-20T10:16:00Z"), fireTime);
+            assertEquals(date("2024-05-20T10:16:00Z"), scheduledTrigger.getNextFireTime());
+        } finally {
+            scheduler.shutdown(true);
+        }
+    }
+
+    @Test
+    void schedulerWakesWhenInjectedClockAdvances() throws Exception {
+        Scheduler scheduler = createScheduler("ClockAdvanceScheduler");
+        MutableClock clock = mutableClock("2024-05-20T10:15:30Z");
+        injectClock(scheduler, clock);
+
+        try {
+            CountDownLatch latch = new CountDownLatch(1);
+            scheduler.getContext().put("latch", latch);
+
+            JobDetail job = JobBuilder.newJob(LatchingJob.class)
+                    .withIdentity("job", "group")
+                    .build();
+
+            Trigger trigger = TriggerBuilder.newTrigger()
+                    .withIdentity("trigger", "group")
+                    .forJob(job)
+                    .withSchedule(CronScheduleBuilder.cronSchedule("35 15 10 * * ?")
+                            .inTimeZone(TimeZone.getTimeZone("UTC")))
+                    .build();
+
+            scheduler.scheduleJob(job, trigger);
+            scheduler.start();
+
+            assertFalse(latch.await(50, TimeUnit.MILLISECONDS));
+
+            clock.advance(Duration.ofSeconds(5));
+
+            assertTrue(latch.await(1, TimeUnit.SECONDS));
+        } finally {
+            scheduler.shutdown(true);
+        }
+    }
+
     private static Scheduler createScheduler(String schedulerName) throws SchedulerException {
         Properties properties = new Properties();
         properties.setProperty(StdSchedulerFactory.PROP_SCHED_INSTANCE_NAME, schedulerName);
@@ -87,6 +187,14 @@ class InjectableClockSchedulerTest {
 
     private static Clock fixedClock(String instant) {
         return Clock.fixed(Instant.parse(instant), ZoneOffset.UTC);
+    }
+
+    private static MutableClock mutableClock(String instant) {
+        return new MutableClock(Instant.parse(instant), ZoneOffset.UTC);
+    }
+
+    private static Date date(String instant) {
+        return Date.from(Instant.parse(instant));
     }
 
     private static void injectClock(Scheduler scheduler, Clock clock) throws Exception {
@@ -108,6 +216,61 @@ class InjectableClockSchedulerTest {
     public static class EmptyJob implements Job {
         @Override
         public void execute(JobExecutionContext context) {
+        }
+    }
+
+    public static class LatchingJob implements Job {
+        @Override
+        public void execute(JobExecutionContext context) throws JobExecutionException {
+            try {
+                CountDownLatch latch = (CountDownLatch) context.getScheduler().getContext().get("latch");
+                latch.countDown();
+            } catch (SchedulerException e) {
+                throw new JobExecutionException(e);
+            }
+        }
+    }
+
+    private static final class MutableClock extends Clock implements NotifyingClock {
+        private final ZoneId zone;
+        private final CopyOnWriteArrayList<Runnable> listeners = new CopyOnWriteArrayList<>();
+        private volatile Instant instant;
+
+        private MutableClock(Instant instant, ZoneId zone) {
+            this.instant = instant;
+            this.zone = zone;
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return zone;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return new MutableClock(instant, zone);
+        }
+
+        @Override
+        public Instant instant() {
+            return instant;
+        }
+
+        @Override
+        public void addClockChangeListener(Runnable listener) {
+            listeners.add(listener);
+        }
+
+        @Override
+        public void removeClockChangeListener(Runnable listener) {
+            listeners.remove(listener);
+        }
+
+        private void advance(Duration duration) {
+            instant = instant.plus(duration);
+            for (Runnable listener : listeners) {
+                listener.run();
+            }
         }
     }
 }

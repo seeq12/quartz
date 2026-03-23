@@ -146,6 +146,7 @@ public class CalendarIntervalTriggerImpl extends AbstractTrigger<CalendarInterva
     public CalendarIntervalTriggerImpl(String name, String group, IntervalUnit intervalUnit,
             int repeatInterval) {
         this(name, group, new Date(), null, intervalUnit, repeatInterval);
+        markStartTimeUsesCurrentClock();
     }
     
     /**
@@ -241,8 +242,9 @@ public class CalendarIntervalTriggerImpl extends AbstractTrigger<CalendarInterva
      */
     @Override
     public Date getStartTime() {
-        if(startTime == null)
-            startTime = new Date();
+        if(startTime == null) {
+            setStartTimeUsingCurrentClock();
+        }
         return startTime;
     }
 
@@ -256,6 +258,7 @@ public class CalendarIntervalTriggerImpl extends AbstractTrigger<CalendarInterva
      */
     @Override
     public void setStartTime(Date startTime) {
+        markStartTimeExplicit();
         if (startTime == null) {
             throw new IllegalArgumentException("Start time cannot be null");
         }
@@ -602,6 +605,8 @@ public class CalendarIntervalTriggerImpl extends AbstractTrigger<CalendarInterva
                 return null;
             }
         }
+
+        bindStartTimeToCurrentClock();
         
         return nextFireTime;
     }
