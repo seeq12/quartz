@@ -33,13 +33,13 @@ import java.util.TimeZone;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 import org.quartz.core.QuartzScheduler;
 import org.quartz.core.QuartzSchedulerResources;
 import org.quartz.impl.StdScheduler;
 import org.quartz.impl.StdSchedulerFactory;
-import org.quartz.spi.NotifyingClock;
 
 class InjectableClockSchedulerTest {
 
@@ -178,6 +178,44 @@ class InjectableClockSchedulerTest {
         }
     }
 
+    @Test
+    void repeatingSimpleTriggerUsesInjectedClockForSubsequentFirings() throws Exception {
+        Scheduler scheduler = createScheduler("ClockSimpleTriggerScheduler");
+        MutableClock clock = mutableClock("2024-05-20T10:15:30Z");
+        injectClock(scheduler, clock);
+
+        try {
+            AtomicInteger executionCount = new AtomicInteger();
+            scheduler.getContext().put("executionCount", executionCount);
+
+            JobDetail job = JobBuilder.newJob(CountingJob.class)
+                    .withIdentity("job", "group")
+                    .build();
+
+            Trigger trigger = TriggerBuilder.newTrigger()
+                    .withIdentity("trigger", "group")
+                    .forJob(job)
+                    .startNow()
+                    .withSchedule(SimpleScheduleBuilder.simpleSchedule()
+                            .withIntervalInSeconds(5)
+                            .repeatForever())
+                    .build();
+
+            scheduler.scheduleJob(job, trigger);
+            scheduler.start();
+
+            awaitExecutionCount(executionCount, 1);
+            TimeUnit.MILLISECONDS.sleep(100);
+            assertEquals(1, executionCount.get());
+
+            clock.advance(Duration.ofSeconds(5));
+
+            awaitExecutionCount(executionCount, 2);
+        } finally {
+            scheduler.shutdown(true);
+        }
+    }
+
     private static Scheduler createScheduler(String schedulerName) throws SchedulerException {
         Properties properties = new Properties();
         properties.setProperty(StdSchedulerFactory.PROP_SCHED_INSTANCE_NAME, schedulerName);
@@ -231,7 +269,20 @@ class InjectableClockSchedulerTest {
         }
     }
 
-    private static final class MutableClock extends Clock implements NotifyingClock {
+    public static class CountingJob implements Job {
+        @Override
+        public void execute(JobExecutionContext context) throws JobExecutionException {
+            try {
+                AtomicInteger executionCount =
+                        (AtomicInteger) context.getScheduler().getContext().get("executionCount");
+                executionCount.incrementAndGet();
+            } catch (SchedulerException e) {
+                throw new JobExecutionException(e);
+            }
+        }
+    }
+
+    private static final class MutableClock extends Clock {
         private final ZoneId zone;
         private final CopyOnWriteArrayList<Runnable> listeners = new CopyOnWriteArrayList<>();
         private volatile Instant instant;
@@ -256,12 +307,10 @@ class InjectableClockSchedulerTest {
             return instant;
         }
 
-        @Override
         public void addClockChangeListener(Runnable listener) {
             listeners.add(listener);
         }
 
-        @Override
         public void removeClockChangeListener(Runnable listener) {
             listeners.remove(listener);
         }
@@ -272,5 +321,15 @@ class InjectableClockSchedulerTest {
                 listener.run();
             }
         }
+    }
+
+    private static void awaitExecutionCount(AtomicInteger executionCount, int expectedCount)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+        while (executionCount.get() < expectedCount && System.nanoTime() < deadline) {
+            TimeUnit.MILLISECONDS.sleep(10);
+        }
+
+        assertEquals(expectedCount, executionCount.get());
     }
 }

@@ -19,6 +19,7 @@
 
 package org.quartz.core;
 
+import java.lang.reflect.Method;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
@@ -98,7 +99,7 @@ public class QuartzSchedulerResources {
 
     private Runnable clockChangeListener;
 
-    private NotifyingClock registeredClockNotifier;
+    private ClockChangeListenerRegistration registeredClockChangeListener;
 
     private long batchTimeWindow = 0;
 
@@ -385,7 +386,7 @@ public class QuartzSchedulerResources {
     }
 
     public void setClock(Clock clock) {
-        unregisterClockChangeListener(clockChangeListener);
+        unregisterClockChangeListener();
         this.clock = Objects.requireNonNull(clock, "clock cannot be null");
         propagateClock(jobStore);
         registerClockChangeListener();
@@ -393,14 +394,13 @@ public class QuartzSchedulerResources {
     }
 
     void setClockChangeListener(Runnable clockChangeListener) {
-        Runnable previousListener = this.clockChangeListener;
+        unregisterClockChangeListener();
         this.clockChangeListener = Objects.requireNonNull(clockChangeListener, "clockChangeListener cannot be null");
-        unregisterClockChangeListener(previousListener);
         registerClockChangeListener();
     }
 
     void clearClockChangeListener() {
-        unregisterClockChangeListener(clockChangeListener);
+        unregisterClockChangeListener();
         this.clockChangeListener = null;
     }
 
@@ -625,26 +625,74 @@ public class QuartzSchedulerResources {
     }
 
     private void registerClockChangeListener() {
-        if (clockChangeListener == null || !(clock instanceof NotifyingClock)) {
+        if (clockChangeListener == null) {
             return;
         }
 
-        registeredClockNotifier = (NotifyingClock) clock;
-        registeredClockNotifier.addClockChangeListener(clockChangeListener);
+        registeredClockChangeListener = ClockChangeListenerRegistration.register(clock, clockChangeListener);
     }
 
-    private void unregisterClockChangeListener(Runnable listener) {
-        if (registeredClockNotifier == null || listener == null) {
-            return;
+    private void unregisterClockChangeListener() {
+        if (registeredClockChangeListener != null) {
+            registeredClockChangeListener.unregister();
+            registeredClockChangeListener = null;
         }
-
-        registeredClockNotifier.removeClockChangeListener(listener);
-        registeredClockNotifier = null;
     }
 
     private void notifyClockChanged() {
         if (clockChangeListener != null) {
             clockChangeListener.run();
+        }
+    }
+
+    private static final class ClockChangeListenerRegistration {
+        private final Runnable unregisterAction;
+
+        private ClockChangeListenerRegistration(Runnable unregisterAction) {
+            this.unregisterAction = unregisterAction;
+        }
+
+        static ClockChangeListenerRegistration register(Clock clock, Runnable listener) {
+            if (clock instanceof NotifyingClock) {
+                NotifyingClock notifyingClock = (NotifyingClock) clock;
+                notifyingClock.addClockChangeListener(listener);
+                return new ClockChangeListenerRegistration(() -> notifyingClock.removeClockChangeListener(listener));
+            }
+
+            Method addMethod = findClockChangeMethod(clock.getClass(), "addClockChangeListener");
+            Method removeMethod = findClockChangeMethod(clock.getClass(), "removeClockChangeListener");
+            if (addMethod == null || removeMethod == null) {
+                return null;
+            }
+
+            invokeClockChangeMethod(addMethod, clock, listener);
+            return new ClockChangeListenerRegistration(() -> invokeClockChangeMethod(removeMethod, clock, listener));
+        }
+
+        void unregister() {
+            unregisterAction.run();
+        }
+
+        private static Method findClockChangeMethod(Class<?> type, String methodName) {
+            Class<?> currentType = type;
+            while (currentType != null) {
+                try {
+                    Method method = currentType.getDeclaredMethod(methodName, Runnable.class);
+                    method.setAccessible(true);
+                    return method;
+                } catch (NoSuchMethodException ignored) {
+                    currentType = currentType.getSuperclass();
+                }
+            }
+            return null;
+        }
+
+        private static void invokeClockChangeMethod(Method method, Clock clock, Runnable listener) {
+            try {
+                method.invoke(clock, listener);
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException("Unable to invoke clock change listener method: " + method, e);
+            }
         }
     }
 
